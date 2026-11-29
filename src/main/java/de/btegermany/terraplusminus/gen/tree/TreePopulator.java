@@ -7,6 +7,7 @@ import com.google.gson.stream.JsonReader;
 import de.btegermany.terraplusminus.Terraplusminus;
 import de.btegermany.terraplusminus.data.ScalarDataBaker;
 import de.btegermany.terraplusminus.gen.CustomBiomeProvider;
+import de.btegermany.terraplusminus.gen.landcover.LandCoverBaker.BakedLandCover;
 import de.btegermany.terraplusminus.gen.landcover.LandCoverType;
 import de.btegermany.terraplusminus.gen.landcover.MultiLandCoverDataset;
 import de.btegermany.terraplusminus.utils.Properties;
@@ -22,6 +23,7 @@ import org.bukkit.generator.BlockPopulator;
 import org.bukkit.generator.LimitedRegion;
 import org.bukkit.generator.WorldInfo;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -231,7 +233,7 @@ public class TreePopulator extends BlockPopulator {
                 // Broadleaf share and tree height per block (index x * 16 + z), NaN = no data
                 float[] leafTypes = data.getCustom(TREE_LEAF_TYPE_DATASET, ScalarDataBaker.NO_DATA);
                 float[] heights = data.getCustom(TREE_HEIGHT_DATASET, ScalarDataBaker.NO_DATA);
-                byte[] landCover = this.landCoverEnabled
+                BakedLandCover landCover = this.landCoverEnabled
                         ? data.getCustom(MultiLandCoverDataset.KEY, null)
                         : null;
 
@@ -415,11 +417,11 @@ public class TreePopulator extends BlockPopulator {
         int totalVariantCount = 0;
     }
 
-    private boolean isLandCoverBlacklisted(byte[] landCover, int x, int z) {
+    private boolean isLandCoverBlacklisted(@Nullable BakedLandCover landCover, int x, int z) {
         if (landCover == null || this.treeLandCoverBlacklist.isEmpty()) {
             return false;
         }
-        LandCoverType type = LandCoverType.values()[landCover[x * 16 + z] & 0xFF];
+        LandCoverType type = LandCoverType.values()[landCover.types()[x * 16 + z] & 0xFF];
         return this.treeLandCoverBlacklist.contains(type);
     }
 
