@@ -85,7 +85,7 @@ interrupted run can continue, and refuses a run with other options.
 
 Look for open data from the national mapping or forest agency of your country first. In order of quality:
 
-**Tree cover and tree height**
+### Tree cover and tree height
 
 - **Airborne laser scan (lidar) height models.** Many countries and states publish a *DSM* (digital surface model,
   top of trees and buildings) and a *DTM* (digital terrain model, the ground). DSM minus DTM is the height of
@@ -98,7 +98,7 @@ Look for open data from the national mapping or forest agency of your country fi
 - **Global canopy height maps** (e.g. Meta / WRI 1 m, ETH 10 m): available everywhere, but much less exact than
   lidar, see [the example](#tree-cover-and-height-from-a-global-canopy-height-map).
 
-**Leaf type**
+### Leaf type
 
 - **National forest type or tree species maps** (classes like conifer / mixed / broadleaf): use `--map`.
 - **Copernicus High Resolution Layer *Dominant Leaf Type*** (10 m, all of Europe): classes 1 = broadleaf,

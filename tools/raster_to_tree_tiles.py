@@ -240,7 +240,7 @@ class Input:
 # --- values ---------------------------------------------------------------------------------------------------
 
 def parse_map(text: str) -> dict[int, int]:
-    """"1=100,2=0" -> {1: 100, 2: 0}"""
+    """Parse "1=100,2=0" into {1: 100, 2: 0}."""
     result = {}
     for part in text.split(","):
         key, sep, value = part.partition("=")

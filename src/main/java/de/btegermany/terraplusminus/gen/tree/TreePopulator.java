@@ -167,35 +167,15 @@ public class TreePopulator extends BlockPopulator {
                     final JsonObject treeConfig = treeEntry.getValue().getAsJsonObject();
                     Terraplusminus.instance.getComponentLogger().trace("Loading tree variant {} of size {} and family {}", treeName, sizeName, treeType);
 
-                    ArrayList<TreeBlock> treeBlocks = new ArrayList<>();
-                    Set<String> unknownMaterials = new TreeSet<>();
-
-                    JsonElement blocks = treeConfig.get("blocks");
-                    if (blocks == null || !blocks.isJsonArray()) {
-                        throw new IllegalArgumentException("tree " + treeType + "/" + sizeName + "/" + treeName + " has no \"blocks\" list");
-                    }
-                    blocks.getAsJsonArray().forEach(treeBlockElement -> {
-
-                        JsonObject treeBlock = treeBlockElement.getAsJsonObject();
-                        String materialName = treeBlock.get("material").getAsString();
-                        Material material = Material.getMaterial(materialName);
-                        if (material == null) {
-                            unknownMaterials.add(materialName);
-                            return;
-                        }
-                        treeBlocks.add(new TreeBlock(treeBlock.get("x").getAsInt(), treeBlock.get("y").getAsInt(), treeBlock.get("z").getAsInt(), material));
-
-                    });
-                    if (!unknownMaterials.isEmpty()) {
-                        Terraplusminus.instance.getComponentLogger().warn("Tree {}/{}/{}: unknown materials {}, skipping these blocks", treeType, sizeName, treeName, unknownMaterials);
-                    }
+                    String id = treeType + "/" + sizeName + "/" + treeName;
+                    List<TreeBlock> treeBlocks = parseTreeBlocks(id, treeConfig);
                     if (treeBlocks.isEmpty()) {
-                        Terraplusminus.instance.getComponentLogger().warn("Tree {}/{}/{} has no blocks, skipping it", treeType, sizeName, treeName);
+                        Terraplusminus.instance.getComponentLogger().warn("Tree {} has no blocks, skipping it", id);
                         return;
                     }
 
                     stats.totalVariantCount++;
-                    trees.get(treeType).add(TreeTemplate.of(treeType + "/" + sizeName + "/" + treeName, treeBlocks));
+                    trees.get(treeType).add(TreeTemplate.of(id, treeBlocks));
                 });
             });
         });
@@ -205,6 +185,34 @@ public class TreePopulator extends BlockPopulator {
         }
 
         Terraplusminus.instance.getComponentLogger().info("Loaded {} custom trees from {} families from {}", stats.totalVariantCount, stats.familyCount, source);
+    }
+
+    /**
+     * Reads the blocks of one tree template; blocks with an unknown material are skipped with a warning.
+     *
+     * @throws IllegalArgumentException if the tree has no "blocks" list
+     */
+    private static @NonNull List<TreeBlock> parseTreeBlocks(@NonNull String id, @NonNull JsonObject treeConfig) {
+        JsonElement blocks = treeConfig.get("blocks");
+        if (blocks == null || !blocks.isJsonArray()) {
+            throw new IllegalArgumentException("tree " + id + " has no \"blocks\" list");
+        }
+        List<TreeBlock> treeBlocks = new ArrayList<>();
+        Set<String> unknownMaterials = new TreeSet<>();
+        for (JsonElement treeBlockElement : blocks.getAsJsonArray()) {
+            JsonObject treeBlock = treeBlockElement.getAsJsonObject();
+            String materialName = treeBlock.get("material").getAsString();
+            Material material = Material.getMaterial(materialName);
+            if (material == null) {
+                unknownMaterials.add(materialName);
+                continue;
+            }
+            treeBlocks.add(new TreeBlock(treeBlock.get("x").getAsInt(), treeBlock.get("y").getAsInt(), treeBlock.get("z").getAsInt(), material));
+        }
+        if (!unknownMaterials.isEmpty()) {
+            Terraplusminus.instance.getComponentLogger().warn("Tree {}: unknown materials {}, skipping these blocks", id, unknownMaterials);
+        }
+        return treeBlocks;
     }
 
     public void populate(@NonNull WorldInfo worldInfo, @NonNull Random random, int x, int z, @NonNull LimitedRegion limitedRegion) {
