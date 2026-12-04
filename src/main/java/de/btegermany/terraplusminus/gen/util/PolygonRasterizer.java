@@ -13,6 +13,7 @@ import net.daporkchop.lib.common.math.PMath;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -66,6 +67,68 @@ public final class PolygonRasterizer implements Bounds2d {
             }
         }
         return insideMask;
+    }
+
+    public double @NonNull [] crossings(double x) {
+        if (x < this.minX || x > this.maxX) return TerraConstants.EMPTY_DOUBLE_ARRAY;
+        List<Segment> segs = this.segments.getAllIntersecting(x);
+        double[] arr = new double[segs.size()];
+        int count = 0;
+        for (Segment s : segs) {
+            double x0 = s.x0();
+            double x1 = s.x1();
+            if ((x0 <= x) == (x1 <= x)) continue;
+
+            arr[count++] = s.z0() + (s.z1() - s.z0()) * ((x - x0) / (x1 - x0));
+        }
+        Arrays.sort(arr, 0, count);
+        return count == arr.length ? arr : Arrays.copyOf(arr, count);
+    }
+
+    public static double @NonNull [] unionSpans(@NonNull List<double[]> crossings) {
+        int total = 0;
+        for (double[] c : crossings) total += c.length;
+        if (total == 0) return TerraConstants.EMPTY_DOUBLE_ARRAY;
+
+        double[][] spans = new double[total / 2][];
+        int count = 0;
+        for (double[] c : crossings) {
+            for (int i = 0; i + 1 < c.length; i += 2) {
+                spans[count++] = new double[]{c[i], c[i + 1]};
+            }
+        }
+        Arrays.sort(spans, 0, count, Comparator.comparingDouble(a -> a[0]));
+
+        double[] merged = new double[count * 2];
+        int size = 0;
+        for (int i = 0; i < count; i++) {
+            double start = spans[i][0];
+            double end = spans[i][1];
+
+            if (size > 0 && start <= merged[size - 1]) {
+                merged[size - 1] = Math.max(merged[size - 1], end);
+            } else {
+                merged[size++] = start;
+                merged[size++] = end;
+            }
+        }
+        return Arrays.copyOf(merged, size);
+    }
+
+    public static void addSpanCoverage(float @NonNull [] coverage, double @NonNull [] spans, double windowStart, float weight) {
+        int cells = coverage.length;
+        for (int i = 0; i + 1 < spans.length; i += 2) {
+            double start = spans[i];
+            double end = spans[i + 1];
+            int from = Math.max(0, floorI(start - windowStart));
+            int to = Math.min(cells - 1, floorI(end - windowStart));
+
+            for (int z = from; z <= to; z++) {
+                double cellStart = windowStart + z;
+                double overlap = Math.min(end, cellStart + 1.0d) - Math.max(start, cellStart);
+                if (overlap > 0.0d) coverage[z] += (float) (overlap * weight);
+            }
+        }
     }
 
     /**

@@ -55,6 +55,10 @@ public final class RoadPolygon implements Bounds2d {
         }
     }
 
+    public double @NonNull [] crossings(double x) {
+        return this.rasterizer.crossings(x);
+    }
+
     public @NonNull String id() {
         return this.id;
     }
