@@ -1,6 +1,7 @@
 package de.btegermany.terraplusminus.gen.road;
 
 import de.btegermany.terraplusminus.gen.building.config.DatasetExtent;
+import de.btegermany.terraplusminus.gen.structure.StructureSettings;
 import de.btegermany.terraplusminus.gen.util.CoverageLoader;
 import org.jspecify.annotations.NonNull;
 
@@ -11,10 +12,11 @@ import java.util.Set;
 public record RoadSurfaceConfig(
         boolean enabled,
         @NonNull List<DatasetConfig> datasets,
-        @NonNull List<RoadMaterialRule> materials
+        @NonNull List<RoadMaterialRule> materials,
+        @NonNull StructureSettings structures
 ) {
     public static @NonNull RoadSurfaceConfig disabled() {
-        return new RoadSurfaceConfig(false, List.of(), List.of());
+        return new RoadSurfaceConfig(false, List.of(), List.of(), StructureSettings.defaults());
     }
 
     public boolean isActive() {

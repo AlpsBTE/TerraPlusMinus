@@ -1,5 +1,9 @@
 package de.btegermany.terraplusminus.gen.road;
 
+import de.btegermany.terraplusminus.gen.structure.StructureAxis;
+import de.btegermany.terraplusminus.gen.structure.StructureAxisReader;
+import de.btegermany.terraplusminus.gen.structure.StructureSettings;
+import de.btegermany.terraplusminus.gen.structure.StructureType;
 import lombok.NonNull;
 import net.buildtheearth.terraminusminus.dataset.TiledDataset;
 import net.buildtheearth.terraminusminus.dataset.geojson.GeoJson;
@@ -33,16 +37,19 @@ public final class RoadSurfaceDataset extends TiledDataset<BVH<RoadPolygon>> {
 
     private final RoadSurfaceConfig.DatasetConfig config;
     private final RoadMaterialResolver materials;
+    private final StructureSettings structures;
     private final GeographicProjection geometryProjection;
 
     public RoadSurfaceDataset(
             @NonNull RoadSurfaceConfig.DatasetConfig config,
             @NonNull RoadMaterialResolver materials,
+            @NonNull StructureSettings structures,
             @NonNull GeographicProjection geometryProjection
     ) {
         super(new EquirectangularProjection(), config.tileSizeDegrees());
         this.config = config;
         this.materials = materials;
+        this.structures = structures;
         this.geometryProjection = geometryProjection;
     }
 
@@ -55,12 +62,13 @@ public final class RoadSurfaceDataset extends TiledDataset<BVH<RoadPolygon>> {
 
         List<RoadPolygon> polygons = new ArrayList<>();
         try (BufferedReader reader = Files.newBufferedReader(tileFile)) {
+            Map<String, StructureAxis> axes = this.readAxes(key);
             String line;
             int lineNumber = 0;
             while ((line = reader.readLine()) != null) {
                 lineNumber++;
                 if (line.isBlank()) continue;
-                RoadPolygon polygon = this.parseFeature(line, key, lineNumber);
+                RoadPolygon polygon = this.parseFeature(line, key, lineNumber, axes);
                 if (polygon != null) polygons.add(polygon);
             }
         } catch (IOException | RuntimeException e) {
@@ -69,13 +77,39 @@ public final class RoadSurfaceDataset extends TiledDataset<BVH<RoadPolygon>> {
         return CompletableFuture.completedFuture(BVH.of(polygons.toArray(EMPTY)));
     }
 
-    private RoadPolygon parseFeature(String line, ChunkPos tile, int lineNumber) {
+    /**
+     * The tile's structure axes. An unreadable axis file only costs the structures: their surfaces fall back like in a
+     * dataset without axes, the rest of the tile is unaffected.
+     */
+    private Map<String, StructureAxis> readAxes(ChunkPos tile) {
+        try {
+            return StructureAxisReader.read(StructureAxisReader.tileFile(this.config.path(), tile.x(), tile.z()), this.geometryProjection);
+        } catch (IOException | RuntimeException e) {
+            return Map.of();
+        }
+    }
+
+    private RoadPolygon parseFeature(String line, ChunkPos tile, int lineNumber, Map<String, StructureAxis> axes) {
         GeoJsonObject obj = GeoJson.parse(line);
         if (!(obj instanceof Feature feature)) return null;
 
         Map<String, String> properties = feature.properties();
         if (properties == null) return null;
-        if ("tunnel".equalsIgnoreCase(properties.get("structure"))) return null;
+
+        // A structure surface needs its axis (and its type enabled). Without one, a bridge is painted on the
+        // ground and a tunnel or gallery is left out, like in datasets that carry no heights.
+        StructureAxis axis = null;
+        StructureType structure = StructureType.fromName(properties.get("structure"));
+        if (structure != null) {
+            String axisId = properties.get("axis");
+            StructureAxis candidate = axisId != null ? axes.get(axisId) : null;
+            if (candidate != null && candidate.type() == structure && this.structures.enabled(structure)) {
+                axis = candidate;
+            } else if (structure.isCovered()) {
+                return null;
+            }
+        }
+        Double clearance = parsePositive(properties.get("clearance"));
 
         RoadKind kind = RoadKind.fromName(properties.get("kind"));
         if (kind == null) return null;
@@ -98,7 +132,18 @@ public final class RoadSurfaceDataset extends TiledDataset<BVH<RoadPolygon>> {
             return null;
         }
         String featureId = feature.id() != null ? feature.id() : tile.x() + "_" + tile.z() + "_" + lineNumber;
-        return new RoadPolygon(this.config.id() + ":" + featureId, this.config.priority(), kind, roadClass, surface, material, projected);
+        return new RoadPolygon(this.config.id() + ":" + featureId, this.config.priority(), kind, roadClass, surface, material,
+                axis, clearance, projected);
+    }
+
+    private static Double parsePositive(String value) {
+        if (value == null || value.isBlank()) return null;
+        try {
+            double parsed = Double.parseDouble(value.trim());
+            return parsed > 0.0d && Double.isFinite(parsed) ? parsed : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     public CompletableFuture<BVH<RoadPolygon> @NonNull []> getAsync(@NonNull CornerBoundingBox2d bounds) throws OutOfProjectionBoundsException {

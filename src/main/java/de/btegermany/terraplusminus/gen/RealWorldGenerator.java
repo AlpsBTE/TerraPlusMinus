@@ -21,6 +21,8 @@ import de.btegermany.terraplusminus.gen.road.MultiRoadSurfaceDataset;
 import de.btegermany.terraplusminus.gen.road.RoadCoverage;
 import de.btegermany.terraplusminus.gen.road.RoadMaterialResolver;
 import de.btegermany.terraplusminus.gen.road.RoadSurfaceBaker;
+import de.btegermany.terraplusminus.gen.structure.BakedStructures;
+import de.btegermany.terraplusminus.gen.structure.StructurePlacer;
 import de.btegermany.terraplusminus.gen.road.RoadSurfaceConfig;
 import de.btegermany.terraplusminus.gen.road.RoadSurfaceConfigLoader;
 import de.btegermany.terraplusminus.gen.road.RoadSurfaceDataset;
@@ -117,6 +119,7 @@ public class RealWorldGenerator extends ChunkGenerator {
             FROZEN_PEAKS, SNOW_BLOCK.createBlockData()
     );
     private final BlockMapper blockMapper;
+    private final StructurePlacer structurePlacer;
 
     private final SurfacePatternsConfig surfacePatterns;
     private final SurfacePatternResolver surfacePatternResolver;
@@ -255,6 +258,7 @@ public class RealWorldGenerator extends ChunkGenerator {
                 .withConfiguredMapping("minecraft:dirt_path", Properties.PATH_MATERIAL)
                 .build();
         this.defaultSurfaceBlock = this.blockMapper.genericSurfaceBlock();
+        this.structurePlacer = new StructurePlacer(this.blockMapper);
 
         // snow generation
         this.snowEnabled = plugin.getConfig().getBoolean(Properties.SNOW_GENERATION_ENABLED, true);
@@ -300,12 +304,12 @@ public class RealWorldGenerator extends ChunkGenerator {
         RoadMaterialResolver materials = new RoadMaterialResolver(config.materials());
         List<RoadSurfaceDataset> datasets = new ArrayList<>();
         for (RoadSurfaceConfig.DatasetConfig datasetConfig : config.datasets()) {
-            datasets.add(new RoadSurfaceDataset(datasetConfig, materials, this.settings.projection()));
+            datasets.add(new RoadSurfaceDataset(datasetConfig, materials, config.structures(), this.settings.projection()));
             plugin.getComponentLogger().info("Road surface dataset enabled: {} ({})", datasetConfig.id(), datasetConfig.path());
         }
         MultiRoadSurfaceDataset roadSurfaces = new MultiRoadSurfaceDataset(datasets);
         datasetsMap.put(MultiRoadSurfaceDataset.KEY, roadSurfaces);
-        bakerList.add(new RoadSurfaceBaker(roadSurfaces));
+        bakerList.add(new RoadSurfaceBaker(roadSurfaces, config.structures()));
 
         RoadCoverage coverage = RoadCoverage.load(config.datasets(), this.settings.projection(), plugin.getComponentLogger());
         if (!coverage.isEmpty()) {
@@ -405,6 +409,7 @@ public class RealWorldGenerator extends ChunkGenerator {
         final int baseBlockX = cubeToMinBlock(chunkX);
         final int baseBlockZ = cubeToMinBlock(chunkZ);
         final LandCoverData landCoverData = this.getChunkLandCover(terraData);
+        final BakedStructures structures = BakedStructures.of(terraData);
 
         for (int x = 0; x < 16; x++) {
             for (int z = 0; z < 16; z++) {
@@ -495,8 +500,9 @@ public class RealWorldGenerator extends ChunkGenerator {
         if (snowEnabled && neighborhood != null) {
             for (int x = 0; x < 16; x++) {
                 for (int z = 0; z < 16; z++) {
-                    // prevent snow on OSM/building outlines
+                    // prevent snow on OSM/building outlines and structures
                     if (terraData.surfaceBlock(x, z) != null) continue;
+                    if (structures != null && structures.has(x, z)) continue;
 
                     int groundHeight = terrain.groundHeight(x, z);
                     int groundY = groundHeight + this.yOffset;
@@ -523,6 +529,15 @@ public class RealWorldGenerator extends ChunkGenerator {
                     chunkData.setBlock(x, topY + 1, z, this.snowLayerBlocks[layers]);
                 }
             }
+        }
+
+        // structures (bridges, tunnels, galleries) are built last, over the finished terrain
+        if (structures != null) {
+            ChunkNeighborhood structureNeighborhood = neighborhood != null
+                    ? neighborhood
+                    : new ChunkNeighborhood(chunkX, chunkZ, terrain, this::getNeighborChunkData);
+            this.structurePlacer.apply(chunkData, terrain, structureNeighborhood, structures,
+                    baseBlockX, baseBlockZ, this.yOffset, minWorldY, maxWorldY);
         }
     }
 
@@ -722,10 +737,23 @@ public class RealWorldGenerator extends ChunkGenerator {
         x -= cubeToMinBlock(chunkX);
         z -= cubeToMinBlock(chunkZ);
         CachedChunkData terraData = this.getTerraChunkData(chunkX, chunkZ);
+        ChunkTerrain terrain = new ChunkTerrain(terraData);
         return switch (heightMap) {
-            case OCEAN_FLOOR, OCEAN_FLOOR_WG -> new ChunkTerrain(terraData).groundHeight(x, z) + this.yOffset;
-            default -> terraData.surfaceHeight(x, z) + this.yOffset;
+            case OCEAN_FLOOR, OCEAN_FLOOR_WG -> terrain.groundHeight(x, z) + this.yOffset;
+            default -> surfaceHeightWithStructures(terrain, x, z) + this.yOffset;
         };
+    }
+
+    /**
+     * The real-world surface height of a column (Terra--'s, see {@link CachedChunkData#surfaceHeight}), or the height
+     * of a bridge deck or roof above it.
+     */
+    public static int surfaceHeightWithStructures(@NonNull ChunkTerrain terrain, int x, int z) {
+        int surface = terrain.data().surfaceHeight(x, z);
+        BakedStructures structures = BakedStructures.of(terrain.data());
+        if (structures == null) return surface;
+        int ground = terrain.groundHeight(x, z);
+        return Math.max(surface, structures.walkableTopHeight(x, z, ground, ground + terrain.waterDepth(x, z)));
     }
 
     @Override

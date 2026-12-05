@@ -8,6 +8,7 @@ import de.btegermany.terraplusminus.Terraplusminus;
 import de.btegermany.terraplusminus.gen.CustomBiomeProvider;
 import de.btegermany.terraplusminus.gen.landcover.LandCoverBaker;
 import de.btegermany.terraplusminus.gen.landcover.LandCoverType;
+import de.btegermany.terraplusminus.gen.structure.BakedStructures;
 import de.btegermany.terraplusminus.gen.water.ChunkTerrain;
 import de.btegermany.terraplusminus.utils.Properties;
 import net.buildtheearth.terraminusminus.generator.CachedChunkData;
@@ -117,6 +118,7 @@ public class TreePopulator extends BlockPopulator {
                 LandCoverBaker.BakedLandCover bakedLandCover = this.landCoverEnabled ? LandCoverBaker.BakedLandCover.of(data) : null;
                 byte[] landCover = bakedLandCover != null ? bakedLandCover.types() : null;
                 byte[] rng = RNG_CACHE.get();
+                BakedStructures structures = BakedStructures.of(data);
 
                 for (int i = 0, dx = 0; dx < 16 >> 1; dx++) {
                     for (int dz = 0; dz < 16 >> 1; dz++, i++) {
@@ -145,6 +147,11 @@ public class TreePopulator extends BlockPopulator {
                             }
 
                             if (this.isLandCoverBlacklisted(landCover, valueX, valueZ)) {
+                                continue;
+                            }
+
+                            // no trees through bridge decks or inside tunnels and galleries
+                            if (structures != null && structures.has(valueX, valueZ)) {
                                 continue;
                             }
 

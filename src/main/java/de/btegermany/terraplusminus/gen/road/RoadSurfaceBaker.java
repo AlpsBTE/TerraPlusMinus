@@ -1,5 +1,10 @@
 package de.btegermany.terraplusminus.gen.road;
 
+import de.btegermany.terraplusminus.gen.structure.BakedStructures;
+import de.btegermany.terraplusminus.gen.structure.StructureAxis;
+import de.btegermany.terraplusminus.gen.structure.StructureElement;
+import de.btegermany.terraplusminus.gen.structure.StructureSettings;
+import de.btegermany.terraplusminus.gen.structure.StructureType;
 import de.btegermany.terraplusminus.gen.util.PolygonRasterizer;
 import net.buildtheearth.terraminusminus.generator.CachedChunkData;
 import net.buildtheearth.terraminusminus.generator.GeneratorDatasets;
@@ -15,17 +20,27 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
+/**
+ * Paints the road surface polygons on the ground ({@code surfaceBlocks}) and bakes the polygons that are the surface
+ * of a structure (bridge, tunnel, gallery) into {@link BakedStructures}, which the generator builds after the terrain.
+ */
 public final class RoadSurfaceBaker implements IEarthDataBaker<@Nullable List<BVH<RoadPolygon>>> {
     private static final int GAP_FILL_SAMPLES = 4;
     private static final float GAP_FILL_MIN_COVERAGE = 0.5f;
+    // two bridge decks of the same column closer than this (blocks) are the same deck from overlapping data
+    private static final int SAME_DECK_DISTANCE = 3;
 
     private final MultiRoadSurfaceDataset dataset;
+    private final StructureSettings structures;
 
-    public RoadSurfaceBaker(@NonNull MultiRoadSurfaceDataset dataset) {
+    public RoadSurfaceBaker(@NonNull MultiRoadSurfaceDataset dataset, @NonNull StructureSettings structures) {
         this.dataset = dataset;
+        this.structures = structures;
     }
 
     @Override
@@ -53,16 +68,133 @@ public final class RoadSurfaceBaker implements IEarthDataBaker<@Nullable List<BV
         if (polygons.isEmpty()) return;
         polygons.sort(RoadPolygon.PAINT_ORDER);
 
-        RoadPolygon[] grid = paintGrid(polygons, baseX, baseZ);
-
-        BlockState[] surfaceBlocks = builder.surfaceBlocks();
-        for (int x = 0; x < 16; x++) {
-            for (int z = 0; z < 16; z++) {
-                RoadPolygon polygon = grid[x * 16 + z];
-                if (polygon == null) continue;
-                surfaceBlocks[x * 16 + z] = polygon.material().pick(baseX + x, baseZ + z);
+        List<RoadPolygon> ground = new ArrayList<>();
+        Map<String, List<RoadPolygon>> structureGroups = new LinkedHashMap<>(); // per axis, in paint order
+        for (RoadPolygon polygon : polygons) {
+            StructureAxis axis = polygon.axis();
+            if (axis == null) {
+                ground.add(polygon);
+            } else {
+                structureGroups.computeIfAbsent(axis.type() + ":" + axis.id(), unused -> new ArrayList<>()).add(polygon);
             }
         }
+
+        if (!ground.isEmpty()) {
+            RoadPolygon[] grid = paintGrid(ground, baseX, baseZ);
+            BlockState[] surfaceBlocks = builder.surfaceBlocks();
+            for (int x = 0; x < 16; x++) {
+                for (int z = 0; z < 16; z++) {
+                    RoadPolygon polygon = grid[x * 16 + z];
+                    if (polygon == null) continue;
+                    surfaceBlocks[x * 16 + z] = polygon.material().pick(baseX + x, baseZ + z);
+                }
+            }
+        }
+
+        if (!structureGroups.isEmpty()) {
+            BakedStructures baked = this.bakeStructures(structureGroups, baseX, baseZ);
+            if (baked != null) builder.putCustom(BakedStructures.KEY, baked);
+        }
+    }
+
+    /**
+     * Every axis gets its own grid, so structures above each other (a bridge over a tunnel, stacked decks) all keep
+     * their columns. Seams between the structure surfaces are filled afterwards, across all axes, in columns that
+     * no structure covers yet.
+     */
+    private @Nullable BakedStructures bakeStructures(@NonNull Map<String, List<RoadPolygon>> groups, int baseX, int baseZ) {
+        List<List<StructureElement>> columns = new ArrayList<>(16 * 16);
+        for (int i = 0; i < 16 * 16; i++) columns.add(null);
+        RoadPolygon[] anyStructure = new RoadPolygon[16 * 16];
+        List<RoadPolygon> all = new ArrayList<>();
+
+        for (List<RoadPolygon> group : groups.values()) {
+            RoadPolygon[] grid = new RoadPolygon[16 * 16];
+            for (RoadPolygon polygon : group) polygon.fill(grid, 16, baseX, baseZ);
+            for (int i = 0; i < grid.length; i++) {
+                if (grid[i] == null) continue;
+                this.addElement(columns, i, grid[i], baseX, baseZ);
+                if (anyStructure[i] == null) anyStructure[i] = grid[i];
+            }
+            all.addAll(group);
+        }
+
+        boolean[] covered = new boolean[anyStructure.length];
+        for (int i = 0; i < covered.length; i++) covered[i] = anyStructure[i] != null;
+        all.sort(RoadPolygon.PAINT_ORDER);
+        fillGaps(anyStructure, all, baseX, baseZ);
+        for (int i = 0; i < anyStructure.length; i++) {
+            if (!covered[i] && anyStructure[i] != null) this.addElement(columns, i, anyStructure[i], baseX, baseZ);
+        }
+
+        StructureElement[][] baked = new StructureElement[16 * 16][];
+        boolean any = false;
+        for (int i = 0; i < baked.length; i++) {
+            List<StructureElement> elements = columns.get(i);
+            if (elements == null) continue;
+            baked[i] = deduplicate(elements);
+            any = true;
+        }
+        return any ? new BakedStructures(baked) : null;
+    }
+
+    private void addElement(List<List<StructureElement>> columns, int index, RoadPolygon polygon, int baseX, int baseZ) {
+        int blockX = baseX + index / 16;
+        int blockZ = baseZ + index % 16;
+        StructureElement element = this.element(polygon, blockX, blockZ);
+        if (element == null) return;
+        List<StructureElement> elements = columns.get(index);
+        if (elements == null) {
+            elements = new ArrayList<>(2);
+            columns.set(index, elements);
+        }
+        elements.add(element);
+    }
+
+    private @Nullable StructureElement element(@NonNull RoadPolygon polygon, int blockX, int blockZ) {
+        StructureAxis axis = polygon.axis();
+        if (axis == null) return null;
+        double height = axis.heightAt(blockX + 0.5d, blockZ + 0.5d);
+        if (!Double.isFinite(height)) return null;
+        int floorY = (int) Math.floor(height);
+        BlockState top = polygon.material().pick(blockX, blockZ);
+        StructureType type = axis.type();
+        if (type == StructureType.BRIDGE) {
+            StructureSettings.Bridge bridge = this.structures.bridge();
+            return new StructureElement(type, floorY, 0, bridge.deckThickness(), bridge.minAirGap(),
+                    top, bridge.deckBlock(), bridge.deckBlock(), polygon.datasetPriority());
+        }
+        StructureSettings.Covered covered = this.structures.covered(type);
+        Double datasetClearance = polygon.clearance();
+        int clearance = datasetClearance != null ? Math.max(1, (int) Math.round(datasetClearance)) : covered.clearance();
+        return new StructureElement(type, floorY, clearance, covered.roofThickness(), 0,
+                top, covered.roofBlock(), covered.fillBlock(), polygon.datasetPriority());
+    }
+
+    /**
+     * Overlapping datasets (or the seam between two axes) can put the same structure into a column twice: of two
+     * elements of the same type at about the same height, only the one from the higher-priority dataset is kept.
+     */
+    static StructureElement @NonNull [] deduplicate(@NonNull List<StructureElement> elements) {
+        if (elements.size() == 1) return new StructureElement[]{elements.getFirst()};
+        List<StructureElement> sorted = new ArrayList<>(elements);
+        sorted.sort((a, b) -> Double.compare(b.priority(), a.priority())); // stable: paint order within a priority
+        List<StructureElement> kept = new ArrayList<>(sorted.size());
+        for (StructureElement element : sorted) {
+            boolean duplicate = false;
+            for (StructureElement other : kept) {
+                if (other.type() != element.type()) continue;
+                int distance = element.type().isCovered()
+                        ? Math.max(element.clearance(), other.clearance())
+                        : SAME_DECK_DISTANCE;
+                if (Math.abs(other.floorY() - element.floorY()) < distance) {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (!duplicate) kept.add(element);
+        }
+        return kept.toArray(new StructureElement[0]);
     }
 
     static @Nullable RoadPolygon @NonNull [] paintGrid(@NonNull List<RoadPolygon> polygons, int baseX, int baseZ) {
@@ -74,7 +206,7 @@ public final class RoadSurfaceBaker implements IEarthDataBaker<@Nullable List<BV
         return grid;
     }
 
-    private static void fillGaps(@Nullable RoadPolygon @NonNull [] grid, @NonNull List<RoadPolygon> polygons, int baseX, int baseZ) {
+    static void fillGaps(@Nullable RoadPolygon @NonNull [] grid, @NonNull List<RoadPolygon> polygons, int baseX, int baseZ) {
         int polygonCount = polygons.size();
         float[][] polygonCoverage = null;
         float[] unionCoverage = new float[16];

@@ -54,6 +54,30 @@
  *
  *  Road surfaces have the same priority as OSM roads: surface patterns and snow never paint over them,
  *  and no trees are placed on them. Building outlines are painted on top of road surfaces.
+ *
+ * STRUCTURES
+ *
+ *  A dataset can mark features as the surface of a bridge, tunnel or gallery ("structure") and give them
+ *  a 3D axis with the structure's heights (<path>/structure/<x>/<z>.json, see tools/STRUCTURES.md). The
+ *  surface keeps its material from the rules above; this section sets how the structure is built.
+ *    - Bridges: a floating deck at the axis height, no pillars or railings; the terrain below stays as it
+ *      is. Where the deck is closer to dry terrain than "min_air_gap" blocks (where it meets the ground),
+ *      the surface is painted on the terrain instead.
+ *    - Tunnels and galleries: the surface at the axis height with "clearance" blocks of free space above
+ *      it (carved out of the terrain), and a roof wherever the terrain does not close that space. A surface
+ *      that lies above the terrain is filled down to it with "fill_block". Below water nothing is opened.
+ *  Without an axis (or with the type disabled), a bridge is painted on the terrain and a tunnel or gallery
+ *  is left out, which is also what happens with datasets that carry no heights.
+ *  Nothing built may fall or flood once the chunk updates: a deck surface block that falls under gravity
+ *  (sand, gravel, concrete powder, ...) gets a "deck_block" below it, a falling terrain block above a carved
+ *  space is replaced by the roof block, and carved space next to water is filled with "fill_block".
+ *  "deck_block", "roof_block" and "fill_block" must therefore not fall under gravity themselves.
+ *
+ *  Fields (all optional, the values below are the defaults):
+ *    "bridge":  "enabled", "deck_thickness" (blocks, surface block included), "deck_block", "min_air_gap"
+ *    "tunnel", "gallery":
+ *               "enabled", "clearance" (blocks above the surface, unless the dataset gives one),
+ *               "roof_thickness", "roof_block", "fill_block"
  */
 {
     // Master switch for road surfaces
@@ -71,6 +95,14 @@
         //   "keep_osm_highways": ["path", "footway", "steps", "bridleway"]
         // }
     ],
+
+    "structures": {
+        "bridge":  { "enabled": true, "deck_thickness": 1, "deck_block": "minecraft:smooth_stone", "min_air_gap": 2 },
+        "tunnel":  { "enabled": true, "clearance": 5, "roof_thickness": 1, "roof_block": "minecraft:smooth_stone",
+                     "fill_block": "minecraft:stone" },
+        "gallery": { "enabled": true, "clearance": 5, "roof_thickness": 1, "roof_block": "minecraft:smooth_stone",
+                     "fill_block": "minecraft:stone" }
+    },
 
     "materials": [
         {

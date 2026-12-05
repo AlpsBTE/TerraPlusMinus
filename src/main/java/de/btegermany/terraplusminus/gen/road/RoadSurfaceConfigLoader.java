@@ -3,6 +3,8 @@ package de.btegermany.terraplusminus.gen.road;
 import com.fasterxml.jackson.databind.JsonNode;
 import de.btegermany.terraplusminus.Terraplusminus;
 import de.btegermany.terraplusminus.gen.building.config.DatasetExtent;
+import de.btegermany.terraplusminus.gen.structure.StructureSettings;
+import de.btegermany.terraplusminus.gen.structure.StructureSettingsParser;
 import de.btegermany.terraplusminus.gen.surface.SurfacePatternBlock;
 import net.buildtheearth.terraminusminus.TerraConstants;
 import net.buildtheearth.terraminusminus.substitutes.TerraBukkit;
@@ -71,7 +73,9 @@ public final class RoadSurfaceConfigLoader {
                 }
             }
 
-            RoadSurfaceConfig config = new RoadSurfaceConfig(enabled, List.copyOf(datasets), List.copyOf(materials));
+            StructureSettings structures = StructureSettingsParser.parse(root.get("structures"), logger, path.toString());
+
+            RoadSurfaceConfig config = new RoadSurfaceConfig(enabled, List.copyOf(datasets), List.copyOf(materials), structures);
             logger.info("Loaded {} road surface dataset(s) and {} material rule(s) from '{}' (enabled: {})",
                     datasets.size(), materials.size(), path, enabled);
             for (RoadMaterialRule rule : materials) {

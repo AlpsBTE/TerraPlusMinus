@@ -9,6 +9,7 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.tree.LiteralCommandNode;
 import de.btegermany.terraplusminus.Terraplusminus;
 import de.btegermany.terraplusminus.gen.RealWorldGenerator;
+import de.btegermany.terraplusminus.gen.water.ChunkTerrain;
 import de.btegermany.terraplusminus.utils.ConfigurationHelper;
 import de.btegermany.terraplusminus.utils.LinkedWorld;
 import de.btegermany.terraplusminus.utils.Permission;
@@ -179,7 +180,8 @@ public class TpllCommand {
                     .thenAcceptAsync(baseHeight ->
                             finalizeTeleport(target,
                                     finalTpWorld,
-                                    new Vector(x, baseHeight.surfaceHeight(roundedX - ChunkPos.cubeToMinBlock(chunkX),
+                                    new Vector(x, RealWorldGenerator.surfaceHeightWithStructures(new ChunkTerrain(baseHeight),
+                                            roundedX - ChunkPos.cubeToMinBlock(chunkX),
                                             roundedZ - ChunkPos.cubeToMinBlock(chunkZ)) + yOffset + 1d, z),
                                     latLngHeight.latLng(),
                                     yOffset

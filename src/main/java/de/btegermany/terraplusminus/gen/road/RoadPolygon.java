@@ -1,5 +1,6 @@
 package de.btegermany.terraplusminus.gen.road;
 
+import de.btegermany.terraplusminus.gen.structure.StructureAxis;
 import de.btegermany.terraplusminus.gen.util.PolygonRasterizer;
 import lombok.NonNull;
 import net.buildtheearth.terraminusminus.dataset.geojson.geometry.MultiPolygon;
@@ -20,6 +21,9 @@ public final class RoadPolygon implements Bounds2d {
     private final @Nullable RoadClass roadClass;
     private final @Nullable RoadSurface surface;
     private final RoadMaterialRule material;
+    // the structure this polygon is the surface of, null for polygons on the ground
+    private final @Nullable StructureAxis axis;
+    private final @Nullable Double clearance;
     private final PolygonRasterizer rasterizer;
 
     public RoadPolygon(
@@ -29,6 +33,8 @@ public final class RoadPolygon implements Bounds2d {
             @Nullable RoadClass roadClass,
             @Nullable RoadSurface surface,
             @NonNull RoadMaterialRule material,
+            @Nullable StructureAxis axis,
+            @Nullable Double clearance,
             @NonNull MultiPolygon projected
     ) {
         this.id = id;
@@ -37,6 +43,8 @@ public final class RoadPolygon implements Bounds2d {
         this.roadClass = roadClass;
         this.surface = surface;
         this.material = material;
+        this.axis = axis;
+        this.clearance = clearance;
         this.rasterizer = new PolygonRasterizer(projected);
     }
 
@@ -81,6 +89,16 @@ public final class RoadPolygon implements Bounds2d {
 
     public @NonNull RoadMaterialRule material() {
         return this.material;
+    }
+
+    /** The structure (bridge, tunnel, gallery) whose surface this polygon is, or {@code null} on the ground. */
+    public @Nullable StructureAxis axis() {
+        return this.axis;
+    }
+
+    /** The clearance (metres) the dataset gives for this structure surface, or {@code null} for the default. */
+    public @Nullable Double clearance() {
+        return this.clearance;
     }
 
     @Override
