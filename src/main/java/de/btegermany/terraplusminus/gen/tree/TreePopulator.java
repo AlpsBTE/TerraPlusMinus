@@ -1,23 +1,19 @@
 package de.btegermany.terraplusminus.gen.tree;
 
-import com.google.common.cache.CacheBuilder;
-import com.google.common.cache.LoadingCache;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.stream.JsonReader;
 import de.btegermany.terraplusminus.Terraplusminus;
 import de.btegermany.terraplusminus.gen.CustomBiomeProvider;
+import de.btegermany.terraplusminus.gen.landcover.LandCoverBaker;
 import de.btegermany.terraplusminus.gen.landcover.LandCoverType;
-import de.btegermany.terraplusminus.gen.landcover.MultiLandCoverDataset;
+import de.btegermany.terraplusminus.gen.water.ChunkTerrain;
 import de.btegermany.terraplusminus.utils.Properties;
 import net.buildtheearth.terraminusminus.generator.CachedChunkData;
-import net.buildtheearth.terraminusminus.generator.ChunkDataLoader;
 import net.buildtheearth.terraminusminus.generator.EarthGeneratorPipelines;
-import net.buildtheearth.terraminusminus.generator.EarthGeneratorSettings;
 import net.buildtheearth.terraminusminus.generator.data.TreeCoverBaker;
 import net.buildtheearth.terraminusminus.substitutes.BlockState;
-import net.buildtheearth.terraminusminus.substitutes.ChunkPos;
 import net.daporkchop.lib.common.reference.ReferenceStrength;
 import net.daporkchop.lib.common.reference.cache.Cached;
 import org.bukkit.Bukkit;
@@ -32,24 +28,21 @@ import org.jspecify.annotations.NonNull;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Random;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.function.BiFunction;
 
 
 public class TreePopulator extends BlockPopulator {
 
     public static final Cached<byte[]> RNG_CACHE = Cached.threadLocal(() -> new byte[16 * 16], ReferenceStrength.SOFT);
-    public final LoadingCache<ChunkPos, CompletableFuture<CachedChunkData>> cache;
-    private final EarthGeneratorSettings bteGeneratorSettings = EarthGeneratorSettings.parse(EarthGeneratorSettings.BTE_DEFAULT_SETTINGS);
-    ChunkDataLoader loader = new ChunkDataLoader(bteGeneratorSettings);
-    int xOffset;
+    // The generator's chunk data, so trees see the same terrain (custom bakers, offsets) as the generated world
+    private final BiFunction<Integer, Integer, CompletableFuture<CachedChunkData>> chunkData;
     int yOffset;
-    int zOffset;
     boolean generateTrees; // Should Trees be added to the Terrain
     String surface;
     CustomBiomeProvider customBiomeProvider;
@@ -60,19 +53,15 @@ public class TreePopulator extends BlockPopulator {
     HashMap<String, ArrayList<ArrayList<TreeBlock>>> trees = new HashMap<>();
 
 
-    public TreePopulator(CustomBiomeProvider customBiomeProvider, int yOffset) {
+    public TreePopulator(CustomBiomeProvider customBiomeProvider, int yOffset,
+                         @NonNull BiFunction<Integer, Integer, CompletableFuture<CachedChunkData>> chunkData) {
         this.customBiomeProvider = customBiomeProvider;
-        this.xOffset = Terraplusminus.config.getInt("terrain_offset.x");
+        this.chunkData = chunkData;
         this.yOffset = yOffset;
-        this.zOffset = Terraplusminus.config.getInt("terrain_offset.z");
         this.generateTrees = Terraplusminus.config.getBoolean(Properties.GENERATE_TREES);
         this.surface = Terraplusminus.config.getString("surface_material");
         this.landCoverEnabled = Terraplusminus.config.getBoolean(Properties.LAND_COVER_ENABLED, true);
         this.treeLandCoverBlacklist = loadTreeLandCoverBlacklist();
-        this.cache = CacheBuilder.newBuilder()
-                .expireAfterAccess(Duration.ofMinutes(5))
-                .softValues()
-                .build(new ChunkDataLoader(this.bteGeneratorSettings));
 
 
         // Load Trees from customTrees.json
@@ -121,12 +110,12 @@ public class TreePopulator extends BlockPopulator {
         World world = Bukkit.getWorld(worldInfo.getName());
         if (generateTrees && world != null) {
             try {
-                CachedChunkData data = this.loader.load(new ChunkPos(x - (xOffset / 16), z - (zOffset / 16))).get();
+                CachedChunkData data = this.chunkData.apply(x, z).get();
+                ChunkTerrain terrain = new ChunkTerrain(data);
 
                 byte[] treeCover = data.getCustom(EarthGeneratorPipelines.KEY_DATA_TREE_COVER, TreeCoverBaker.FALLBACK_TREE_DENSITY);
-                byte[] landCover = this.landCoverEnabled
-                        ? data.getCustom(MultiLandCoverDataset.KEY, null)
-                        : null;
+                LandCoverBaker.BakedLandCover bakedLandCover = this.landCoverEnabled ? LandCoverBaker.BakedLandCover.of(data) : null;
+                byte[] landCover = bakedLandCover != null ? bakedLandCover.types() : null;
                 byte[] rng = RNG_CACHE.get();
 
                 for (int i = 0, dx = 0; dx < 16 >> 1; dx++) {
@@ -141,7 +130,7 @@ public class TreePopulator extends BlockPopulator {
                             BlockState state = data.surfaceBlock(0, 0);
 
                             try {
-                                groundY = data.groundHeight(valueX, valueZ);
+                                groundY = terrain.groundHeight(valueX, valueZ);
                                 waterY = data.waterHeight(valueX, valueZ);
                                 state = data.surfaceBlock(valueX, valueZ);
                             } catch (IndexOutOfBoundsException e) {

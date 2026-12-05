@@ -1,7 +1,9 @@
 package de.btegermany.terraplusminus.gen.surface;
 
+import de.btegermany.terraplusminus.gen.water.ChunkTerrain;
 import lombok.NonNull;
 import net.buildtheearth.terraminusminus.generator.CachedChunkData;
+import org.jspecify.annotations.Nullable;
 
 import java.util.function.BiFunction;
 
@@ -11,6 +13,7 @@ import static net.buildtheearth.terraminusminus.substitutes.ChunkPos.cubeToMinBl
 /**
  * A lazily loaded 3x3 chunk data neighborhood around a center chunk.
  * This makes slope computation near chunk borders as accurate as in the chunk interior.
+ * Where the loader returns {@code null}, the nearest border column of the center chunk is used instead.
  */
 public class ChunkNeighborhood implements Slope.HeightField {
     private static final int SIZE = 3;
@@ -18,9 +21,11 @@ public class ChunkNeighborhood implements Slope.HeightField {
     private final int centerChunkX;
     private final int centerChunkZ;
     private final BiFunction<Integer, Integer, CachedChunkData> chunkLoader;
-    private final CachedChunkData[][] chunks = new CachedChunkData[SIZE][SIZE];
+    private final ChunkTerrain[][] chunks = new ChunkTerrain[SIZE][SIZE];
+    private final boolean[][] missing = new boolean[SIZE][SIZE];
 
-    public ChunkNeighborhood(int centerChunkX, int centerChunkZ, @NonNull CachedChunkData centerChunk, @NonNull BiFunction<Integer, Integer, CachedChunkData> chunkLoader) {
+    public ChunkNeighborhood(int centerChunkX, int centerChunkZ, @NonNull ChunkTerrain centerChunk,
+                             @NonNull BiFunction<Integer, Integer, @Nullable CachedChunkData> chunkLoader) {
         this.centerChunkX = centerChunkX;
         this.centerChunkZ = centerChunkZ;
         this.chunkLoader = chunkLoader;
@@ -36,10 +41,17 @@ public class ChunkNeighborhood implements Slope.HeightField {
         if (indexX < 0 || indexX >= SIZE || indexZ < 0 || indexZ >= SIZE) {
             throw new IndexOutOfBoundsException("block " + blockX + "/" + blockZ + " is outside of the 3x3 chunk neighborhood around chunk " + this.centerChunkX + "/" + this.centerChunkZ);
         }
-        CachedChunkData chunk = this.chunks[indexX][indexZ];
-        if (chunk == null) {
-            chunk = this.chunkLoader.apply(chunkX, chunkZ);
+        ChunkTerrain chunk = this.chunks[indexX][indexZ];
+        if (chunk == null && !this.missing[indexX][indexZ]) {
+            CachedChunkData data = this.chunkLoader.apply(chunkX, chunkZ);
+            chunk = data != null ? new ChunkTerrain(data) : null;
             this.chunks[indexX][indexZ] = chunk;
+            this.missing[indexX][indexZ] = chunk == null;
+        }
+        if (chunk == null) { // not loadable: the nearest column of the center chunk
+            int localX = Math.clamp(blockX - cubeToMinBlock(this.centerChunkX), 0, 15);
+            int localZ = Math.clamp(blockZ - cubeToMinBlock(this.centerChunkZ), 0, 15);
+            return this.chunks[1][1].groundHeight(localX, localZ);
         }
         return chunk.groundHeight(blockX - cubeToMinBlock(chunkX), blockZ - cubeToMinBlock(chunkZ));
     }

@@ -24,6 +24,7 @@ public class Properties {
     public static final String BASE_MATERIAL = "base_material";
     public static final String LAND_COVER_ENABLED = "land_cover_enabled";
     public static final String TREE_LAND_COVER_BLACKLIST = "tree_land_cover_blacklist";
+    public static final String WATER_BODIES_ENABLED = "water_bodies_enabled";
 
     private static final String SNOW_PREFIX = "snow_generation.";
     public static final String SNOW_GENERATION_ENABLED = SNOW_PREFIX + "enabled";

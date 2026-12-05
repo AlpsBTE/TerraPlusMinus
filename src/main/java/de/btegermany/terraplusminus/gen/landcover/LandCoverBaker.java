@@ -129,5 +129,8 @@ public final class LandCoverBaker implements IEarthDataBaker<LandCoverBaker.Bake
      * is enabled, the Chebyshev distance of each column to the nearest landcover edge.
      */
     public record BakedLandCover(byte @NonNull [] types, byte @Nullable [] edgeDistances, int maxEdgeFalloff) {
+        public static @Nullable BakedLandCover of(@NonNull CachedChunkData data) {
+            return data.getCustom(MultiLandCoverDataset.KEY, null) instanceof BakedLandCover baked ? baked : null;
+        }
     }
 }

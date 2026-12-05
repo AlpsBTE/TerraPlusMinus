@@ -27,10 +27,10 @@ public class SurfacePatternResolver {
         return Optional.empty();
     }
 
-    public Optional<SurfacePattern> resolve(int irlHeight, double slopeAngle, LandCoverType landCover,
+    public Optional<SurfacePattern> resolve(int irlHeight, double slopeAngle, LandCoverType landCover, WaterContext water,
                                             int edgeDistance, int blockX, int blockY, int blockZ) {
         for (SurfacePattern pattern : this.patterns) {
-            if (pattern.matches(irlHeight, slopeAngle, landCover, edgeDistance, blockX, blockY, blockZ)) {
+            if (pattern.matches(irlHeight, slopeAngle, landCover, water, edgeDistance, blockX, blockY, blockZ)) {
                 return Optional.of(pattern);
             }
         }

@@ -89,6 +89,8 @@ public final class Terraplusminus extends JavaPlugin implements Listener {
         this.extractTerraConfigFileToPluginDir("/config/building_shells.json5", "building_shells.json5");
         this.extractTerraConfigFileToPluginDir("/config/land_cover.json5", "land_cover.json5");
         this.extractTerraConfigFileToPluginDir("/config/road_surfaces.json5", "road_surfaces.json5");
+        this.extractTerraConfigFileToPluginDir("/config/water_bodies.json5", "water_bodies.json5");
+        this.extractTerraConfigFileToPluginDir("config/readme-water_bed.md", "water_bed/README.md");
 
         // Register plugin messaging channel
         PlayerHashMapManagement playerHashMapManagement = new PlayerHashMapManagement();
@@ -412,6 +414,18 @@ public final class Terraplusminus extends JavaPlugin implements Listener {
                       slope_min: 15           # Minimum slope limit at low effective heights (degrees)
                       slope_range: 55         # Additional slope limit headroom at high heights (degrees)
                       slope_steepness: 0.0035 # Steepness of the sigmoid transition
+
+                    """
+            );
+        }
+        if (configVersion == 1.7) {
+            getConfig().set("config_version", 1.8);
+            this.saveConfig();
+            manipulator.addLineAbove(
+                    "biomes:",
+                    """
+                    # If enabled, lakes and rivers are generated from the datasets in water_bodies.json5 (outlines, water levels and beds).
+                    water_bodies_enabled: true
 
                     """
             );

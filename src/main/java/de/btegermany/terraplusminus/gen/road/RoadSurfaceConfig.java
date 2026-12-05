@@ -1,6 +1,7 @@
 package de.btegermany.terraplusminus.gen.road;
 
 import de.btegermany.terraplusminus.gen.building.config.DatasetExtent;
+import de.btegermany.terraplusminus.gen.util.CoverageLoader;
 import org.jspecify.annotations.NonNull;
 
 import java.nio.file.Path;
@@ -12,8 +13,6 @@ public record RoadSurfaceConfig(
         @NonNull List<DatasetConfig> datasets,
         @NonNull List<RoadMaterialRule> materials
 ) {
-    public static final String COVERAGE_FILE = "coverage.geojson";
-
     public static @NonNull RoadSurfaceConfig disabled() {
         return new RoadSurfaceConfig(false, List.of(), List.of());
     }
@@ -32,7 +31,7 @@ public record RoadSurfaceConfig(
             @NonNull Set<String> keepOsmHighways
     ) {
         public @NonNull Path coverageFile() {
-            return this.path.resolve(COVERAGE_FILE);
+            return this.path.resolve(CoverageLoader.COVERAGE_FILE);
         }
     }
 }

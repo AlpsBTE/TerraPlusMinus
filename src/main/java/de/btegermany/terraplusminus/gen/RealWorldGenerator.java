@@ -28,6 +28,11 @@ import de.btegermany.terraplusminus.gen.snow.Aspect;
 import de.btegermany.terraplusminus.gen.snow.SnowModel;
 import de.btegermany.terraplusminus.gen.surface.*;
 import de.btegermany.terraplusminus.gen.tree.TreePopulator;
+import de.btegermany.terraplusminus.gen.water.ChunkTerrain;
+import de.btegermany.terraplusminus.gen.water.MultiWaterBodyDataset;
+import de.btegermany.terraplusminus.gen.water.WaterBaker;
+import de.btegermany.terraplusminus.gen.water.WaterBodyConfig;
+import de.btegermany.terraplusminus.gen.water.WaterBodyConfigLoader;
 import de.btegermany.terraplusminus.utils.Properties;
 import lombok.Getter;
 import net.buildtheearth.terraminusminus.TerraConfig;
@@ -36,10 +41,10 @@ import net.buildtheearth.terraminusminus.dataset.geojson.dataset.ParsingGeoJsonD
 import net.buildtheearth.terraminusminus.dataset.geojson.dataset.ReferenceResolvingGeoJsonDataset;
 import net.buildtheearth.terraminusminus.dataset.geojson.dataset.TiledGeoJsonDataset;
 import net.buildtheearth.terraminusminus.dataset.osm.OSMMapper;
+import net.buildtheearth.terraminusminus.dataset.scalar.MultiScalarDataset;
 import net.buildtheearth.terraminusminus.dataset.vector.GeoJsonToVectorDataset;
 import net.buildtheearth.terraminusminus.dataset.vector.VectorTiledDataset;
 import net.buildtheearth.terraminusminus.generator.CachedChunkData;
-import net.buildtheearth.terraminusminus.generator.ChunkDataLoader;
 import net.buildtheearth.terraminusminus.generator.EarthGeneratorPipelines;
 import net.buildtheearth.terraminusminus.generator.EarthGeneratorSettings;
 import net.buildtheearth.terraminusminus.generator.GeneratorDatasets;
@@ -61,9 +66,13 @@ import org.bukkit.generator.BiomeProvider;
 import org.bukkit.generator.BlockPopulator;
 import org.bukkit.generator.ChunkGenerator;
 import org.bukkit.generator.WorldInfo;
+import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -94,6 +103,7 @@ public class RealWorldGenerator extends ChunkGenerator {
 
     private final LoadingCache<@NonNull ChunkPos, @NonNull CompletableFuture<CachedChunkData>> cache;
     private final CustomBiomeProvider customBiomeProvider;
+    private final ComponentLogger logger;
 
 
     private final BlockData baseBlock;
@@ -131,6 +141,7 @@ public class RealWorldGenerator extends ChunkGenerator {
     );
 
     public RealWorldGenerator(int yOffset, @NonNull Terraplusminus plugin) {
+        this.logger = plugin.getComponentLogger();
 
         Http.configChanged(); // This ensures the T-- default config is loaded regarding the number of concurrent http requests for specific urls.
 
@@ -161,10 +172,13 @@ public class RealWorldGenerator extends ChunkGenerator {
         // Road surfaces must be baked after OSM (to replace its roads) and before building outlines
         this.setupRoadSurfaces(plugin, datasetsMap, bakerList);
 
+        // Water bodies must be baked after the heights and OSM (to replace its water)
+        this.setupWaterBodies(plugin, datasetsMap, bakerList);
+
         List<MultiBuildingOutlineDataset.Entry> buildingOutlineEntries = new ArrayList<>();
         for (BuildingOutlineConfig config : BuildingDatasetConfigLoader.loadOutlines(plugin)) {
             if (!config.enabled()) continue;
-            if (!java.nio.file.Files.exists(config.path())) {
+            if (!Files.exists(config.path())) {
                 plugin.getComponentLogger().warn("Building outline dataset '{}' is enabled but directory '{}' does not exist.", config.id(), config.path());
                 continue;
             }
@@ -222,7 +236,7 @@ public class RealWorldGenerator extends ChunkGenerator {
         this.cache = CacheBuilder.newBuilder()
                 .expireAfterAccess(5L, TimeUnit.MINUTES)
                 .softValues()
-                .build(new ChunkDataLoader(this.datasets, bakerList.toArray(new IEarthDataBaker[0])));
+                .build(new IsolatedChunkDataLoader(this.datasets, bakerList.toArray(new IEarthDataBaker[0])));
 
         String baseMaterialName = plugin.getConfig().getString(Properties.BASE_MATERIAL, STONE.name());
         Material baseMaterial = baseMaterialName == null ? STONE : Material.matchMaterial(baseMaterialName.trim());
@@ -303,23 +317,58 @@ public class RealWorldGenerator extends ChunkGenerator {
         }
     }
 
+    private void setupWaterBodies(
+            @NonNull Terraplusminus plugin,
+            @NonNull Map<String, Object> datasetsMap,
+            @NonNull List<IEarthDataBaker<?>> bakerList
+    ) {
+        if (!plugin.getConfig().getBoolean(Properties.WATER_BODIES_ENABLED, true)) {
+            plugin.getComponentLogger().info("Water bodies disabled");
+            return;
+        }
+        WaterBodyConfig config = WaterBodyConfigLoader.load(plugin);
+        if (!config.isActive()) return;
+
+        MultiWaterBodyDataset waterBodies = MultiWaterBodyDataset.create(config, this.settings.projection(), plugin.getComponentLogger());
+        datasetsMap.put(MultiWaterBodyDataset.KEY, waterBodies);
+
+        // Measured beds, configured like the custom heights datasets
+        Path bedDirectory = plugin.getDataPath().resolve(WaterBaker.BED_DATASET_KEY);
+        if (hasDatasetConfigs(bedDirectory)) {
+            datasetsMap.put(WaterBaker.BED_DATASET_KEY, new MultiScalarDataset(WaterBaker.BED_DATASET_KEY, false));
+            plugin.getComponentLogger().info("Water bed datasets enabled ({})", bedDirectory);
+        }
+
+        bakerList.add(new WaterBaker(waterBodies));
+    }
+
+    private static boolean hasDatasetConfigs(Path directory) {
+        if (!Files.isDirectory(directory)) return false;
+        try (var stream = Files.list(directory)) {
+            return stream.anyMatch(path -> path.getFileName().toString().matches(".*\\.json5?$"));
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     @Override
     public void generateNoise(@NonNull WorldInfo worldInfo, @NonNull Random random, int chunkX, int chunkZ, @NonNull ChunkData chunkData) {
         CachedChunkData terraData = this.getTerraChunkData(chunkX, chunkZ);
+        ChunkTerrain terrain = new ChunkTerrain(terraData);
 
         int minWorldY = worldInfo.getMinHeight();
         int maxWorldY = worldInfo.getMaxHeight();
 
         // Optimization: if the entire chunk is above the surface, there is nothing to do
         int minSurfaceCubeY = blockToCube(minWorldY - this.yOffset);
-        if (terraData.aboveSurface(minSurfaceCubeY)) {
+        if (terraData.aboveSurface(minSurfaceCubeY) && !terrain.hasGroundOverride()) {
             return;
         }
 
         // And now, we build the actual terrain shape
         for (int x = 0; x < 16; x++) {
             for (int z = 0; z < 16; z++) {
-                int groundHeight = min(terraData.groundHeight(x, z) + this.yOffset, maxWorldY - 1);
+                int groundHeight = min(terrain.groundHeight(x, z) + this.yOffset, maxWorldY - 1);
                 int waterHeight = min(terraData.waterHeight(x, z) + this.yOffset, maxWorldY - 1);
                 chunkData.setRegion(
                         x, minWorldY, z,
@@ -343,13 +392,14 @@ public class RealWorldGenerator extends ChunkGenerator {
     @Override
     public void generateSurface(@NonNull WorldInfo worldInfo, @NonNull Random random, int chunkX, int chunkZ, @NonNull ChunkData chunkData) {
         CachedChunkData terraData = this.getTerraChunkData(chunkX, chunkZ);
+        final ChunkTerrain terrain = new ChunkTerrain(terraData);
         final int minWorldY = worldInfo.getMinHeight();
         final int maxWorldY = worldInfo.getMaxHeight();
 
         final boolean patternsEnabled = this.surfacePatterns.isEnabled() && !this.surfacePatternResolver.isEmpty();
         final boolean snowEnabled = this.snowEnabled;
         final ChunkNeighborhood neighborhood = (patternsEnabled || snowEnabled)
-                ? new ChunkNeighborhood(chunkX, chunkZ, terraData, this::getTerraChunkData)
+                ? new ChunkNeighborhood(chunkX, chunkZ, terrain, this::getNeighborChunkData)
                 : null;
         final int slopeRadius = this.surfacePatterns.getSlopeRadius();
         final int baseBlockX = cubeToMinBlock(chunkX);
@@ -359,7 +409,7 @@ public class RealWorldGenerator extends ChunkGenerator {
         for (int x = 0; x < 16; x++) {
             for (int z = 0; z < 16; z++) {
 
-                int groundY = terraData.groundHeight(x, z) + this.yOffset;
+                int groundY = terrain.groundHeight(x, z) + this.yOffset;
 
                 // We do that for each column, so it does not depend on the configuration but only on the seed
                 int startMountainHeight = random.nextInt(7500, 7520);
@@ -382,11 +432,17 @@ public class RealWorldGenerator extends ChunkGenerator {
                 int edgeDistance = landCoverData != null && landCoverData.edgeDistances() != null
                         ? landCoverData.edgeDistances()[x * 16 + z] & 0xFF
                         : Integer.MAX_VALUE;
+                WaterContext water = patternsEnabled
+                        ? new WaterContext(terrain.waterKind(x, z), terrain.waterDepth(x, z))
+                        : WaterContext.DRY;
+                // A pattern made for under water defines the bed itself, so the global underwater rule is skipped
+                boolean waterPatternSurface = false;
                 if (surfaceBlock == null && patternsEnabled) {
-                    int irlHeight = terraData.groundHeight(x, z);
+                    int irlHeight = groundY - this.yOffset;
                     double slopeAngle = Slope.angleDegrees(neighborhood, blockX, blockZ, slopeRadius);
-                    SurfacePattern pattern = this.surfacePatternResolver.resolve(irlHeight, slopeAngle, landCover, edgeDistance, blockX, topY, blockZ).orElse(null);
+                    SurfacePattern pattern = this.surfacePatternResolver.resolve(irlHeight, slopeAngle, landCover, water, edgeDistance, blockX, topY, blockZ).orElse(null);
                     if (pattern != null) {
+                        waterPatternSurface = pattern.isWaterPattern();
                         if (cutOff) {
                             // Only the strata that reach down to the cut, everything else stays the base block
                             this.applyStrata(chunkData, pattern, x, topY, groundY, z, blockX, blockZ, minWorldY);
@@ -401,7 +457,7 @@ public class RealWorldGenerator extends ChunkGenerator {
                     // No surface block: the column keeps going exactly like the world above generates it, so the
                     // transition is seamless. The top layer can still be exposed on the column's flank.
                     if (patternsEnabled) {
-                        this.applyCliffFaces(chunkData, neighborhood, slopeRadius, x, maxWorldY, groundY, z, blockX, blockZ, minWorldY, maxWorldY, landCover, edgeDistance);
+                        this.applyCliffFaces(chunkData, neighborhood, slopeRadius, x, maxWorldY, groundY, z, blockX, blockZ, minWorldY, maxWorldY, landCover, edgeDistance, water);
                     }
                     continue;
                 }
@@ -420,8 +476,8 @@ public class RealWorldGenerator extends ChunkGenerator {
                 // On the world's top layer, the block above lies outside this world, so ask the dataset instead
                 boolean isUnderWater = topY + 1 < maxWorldY
                         ? chunkData.getBlockData(x, topY + 1, z).getMaterial().equals(WATER)
-                        : terraData.waterHeight(x, z) > terraData.groundHeight(x, z);
-                if (isUnderWater && GRASS_LIKE_MATERIALS.contains(surfaceBlock.getMaterial())) {
+                        : terrain.waterDepth(x, z) > 0;
+                if (isUnderWater && !waterPatternSurface && GRASS_LIKE_MATERIALS.contains(surfaceBlock.getMaterial())) {
                     surfaceBlock = this.underwaterBlock;
                 }
 
@@ -429,7 +485,7 @@ public class RealWorldGenerator extends ChunkGenerator {
 
                 // The blocks that the column exposes on its flank get their own pattern resolution
                 if (patternsEnabled) {
-                    this.applyCliffFaces(chunkData, neighborhood, slopeRadius, x, topY, groundY, z, blockX, blockZ, minWorldY, maxWorldY, landCover, edgeDistance);
+                    this.applyCliffFaces(chunkData, neighborhood, slopeRadius, x, topY, groundY, z, blockX, blockZ, minWorldY, maxWorldY, landCover, edgeDistance, water);
                 }
 
             }
@@ -442,7 +498,7 @@ public class RealWorldGenerator extends ChunkGenerator {
                     // prevent snow on OSM/building outlines
                     if (terraData.surfaceBlock(x, z) != null) continue;
 
-                    int groundHeight = terraData.groundHeight(x, z);
+                    int groundHeight = terrain.groundHeight(x, z);
                     int groundY = groundHeight + this.yOffset;
                     int topY = min(groundY, maxWorldY - 1);
                     if (topY < minWorldY || topY + 1 >= maxWorldY) continue;
@@ -529,7 +585,8 @@ public class RealWorldGenerator extends ChunkGenerator {
     private void applyCliffFaces(
             @NonNull ChunkData chunkData, @NonNull ChunkNeighborhood neighborhood,
             int slopeRadius, int x, int flankTopY, int groundY, int z,
-            int blockX, int blockZ, int minWorldY, int maxWorldY, LandCoverType landCover, int edgeDistance
+            int blockX, int blockZ, int minWorldY, int maxWorldY, LandCoverType landCover, int edgeDistance,
+            @NonNull WaterContext water
     ) {
         int neighborMinusX = neighborhood.height(blockX - 1, blockZ) + this.yOffset;
         int neighborPlusX = neighborhood.height(blockX + 1, blockZ) + this.yOffset;
@@ -563,7 +620,7 @@ public class RealWorldGenerator extends ChunkGenerator {
             }
 
             // Resolve the block by its own real-world height and the face's steepness
-            SurfacePattern pattern = this.surfacePatternResolver.resolve(y - this.yOffset, faceAngle, landCover, edgeDistance, blockX, y, blockZ).orElse(null);
+            SurfacePattern pattern = this.surfacePatternResolver.resolve(y - this.yOffset, faceAngle, landCover, water, edgeDistance, blockX, y, blockZ).orElse(null);
             if (pattern == null) continue;
             // The stratum that is revealed at this depth below the column's surface
             SurfacePattern.Stratum stratum = pattern.stratumAt(groundY - y);
@@ -575,7 +632,7 @@ public class RealWorldGenerator extends ChunkGenerator {
             // We don't want grass, snow, and all that underwater
             // Above the build limit, the column itself continues in the world above, so it is not underwater
             boolean isUnderWater = y + 1 < maxWorldY && chunkData.getBlockData(x, y + 1, z).getMaterial().equals(WATER);
-            if (isUnderWater && GRASS_LIKE_MATERIALS.contains(block.getMaterial())) {
+            if (isUnderWater && !pattern.isWaterPattern() && GRASS_LIKE_MATERIALS.contains(block.getMaterial())) {
                 block = this.underwaterBlock;
             }
 
@@ -610,29 +667,40 @@ public class RealWorldGenerator extends ChunkGenerator {
     }
 
     private @Nullable LandCoverData getChunkLandCover(@NonNull CachedChunkData terraData) {
-        Object raw = terraData.getCustom(MultiLandCoverDataset.KEY, null);
-        if (raw instanceof LandCoverBaker.BakedLandCover data) {
-            LandCoverType[] types = new LandCoverType[16 * 16];
-            for (int i = 0; i < 16 * 16; i++) {
-                types[i] = LandCoverType.values()[data.types()[i] & 0xFF];
-            }
-            return new LandCoverData(types, data.edgeDistances());
+        LandCoverBaker.BakedLandCover data = LandCoverBaker.BakedLandCover.of(terraData);
+        if (data == null) return null;
+        LandCoverType[] types = new LandCoverType[16 * 16];
+        for (int i = 0; i < 16 * 16; i++) {
+            types[i] = LandCoverType.values()[data.types()[i] & 0xFF];
         }
-        if (raw instanceof byte[] data) {
-            LandCoverType[] types = new LandCoverType[16 * 16];
-            for (int i = 0; i < 16 * 16; i++) {
-                types[i] = LandCoverType.values()[data[i] & 0xFF];
-            }
-            return new LandCoverData(types, null);
-        }
-        return null;
+        return new LandCoverData(types, data.edgeDistances());
     }
 
     private CachedChunkData getTerraChunkData(int chunkX, int chunkZ) {
+        ChunkPos pos = new ChunkPos(chunkX, chunkZ);
+        CompletableFuture<CachedChunkData> future = this.cache.getUnchecked(pos);
         try {
-            return this.cache.getUnchecked(new ChunkPos(chunkX, chunkZ)).get();
+            return future.get();
         } catch (InterruptedException | ExecutionException e) {
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            // A failed load (e.g. a dropped tile download) is not kept, so the chunk can load again later
+            this.cache.asMap().remove(pos, future);
             throw new RuntimeException("Unrecoverable exception when generating chunk data asynchronously in Terra--", e);
+        }
+    }
+
+    /**
+     * Like {@link #getTerraChunkData}, but {@code null} if the chunk fails to load: a neighbor only refines the
+     * slopes, so its failure must not fail the chunk being generated.
+     */
+    private @Nullable CachedChunkData getNeighborChunkData(int chunkX, int chunkZ) {
+        try {
+            return this.getTerraChunkData(chunkX, chunkZ);
+        } catch (RuntimeException e) {
+            Throwable cause = e.getCause() != null ? e.getCause() : e;
+            this.logger.warn("Chunk data of {}/{} failed to load, slopes next to it use the border of the chunk being generated: {}",
+                    chunkX, chunkZ, cause.toString());
+            return null;
         }
     }
 
@@ -655,7 +723,7 @@ public class RealWorldGenerator extends ChunkGenerator {
         z -= cubeToMinBlock(chunkZ);
         CachedChunkData terraData = this.getTerraChunkData(chunkX, chunkZ);
         return switch (heightMap) {
-            case OCEAN_FLOOR, OCEAN_FLOOR_WG -> terraData.groundHeight(x, z) + this.yOffset;
+            case OCEAN_FLOOR, OCEAN_FLOOR_WG -> new ChunkTerrain(terraData).groundHeight(x, z) + this.yOffset;
             default -> terraData.surfaceHeight(x, z) + this.yOffset;
         };
     }
@@ -675,7 +743,7 @@ public class RealWorldGenerator extends ChunkGenerator {
     @Override
     @NonNull
     public List<BlockPopulator> getDefaultPopulators(@NonNull World world) {
-        return singletonList(new TreePopulator(this.customBiomeProvider, yOffset));
+        return singletonList(new TreePopulator(this.customBiomeProvider, yOffset, this::getBaseHeightAsync));
     }
 
     @Nullable
