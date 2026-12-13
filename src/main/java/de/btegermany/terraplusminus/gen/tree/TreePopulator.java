@@ -10,6 +10,7 @@ import de.btegermany.terraplusminus.gen.CustomBiomeProvider;
 import de.btegermany.terraplusminus.gen.landcover.LandCoverBaker.BakedLandCover;
 import de.btegermany.terraplusminus.gen.landcover.LandCoverType;
 import de.btegermany.terraplusminus.gen.landcover.MultiLandCoverDataset;
+import de.btegermany.terraplusminus.gen.surface.SpeckleHash;
 import de.btegermany.terraplusminus.utils.Properties;
 import net.buildtheearth.terraminusminus.generator.CachedChunkData;
 import net.buildtheearth.terraminusminus.generator.EarthGeneratorPipelines;
@@ -70,6 +71,13 @@ public class TreePopulator extends BlockPopulator {
     public static final String TREE_RULES_FILE = "tree_rules.json5";
     private final TreeRules rules;
 
+    // Lowest and highest block of all templates, relative to the trunk base
+    private final int templateMinY;
+    private final int templateMaxY;
+
+    // Linked worlds continue trees cut at the height limits; without them such trees are left out
+    private final boolean cutAtLimits;
+
     // Own tree templates. Optionally, replaces the templates in the jar
     public static final String CUSTOM_TREES_FILE = "customTrees.json";
     private static final String DEFAULT_CUSTOM_TREES_RESOURCE = "assets/terraplusminus/data/customTrees.json";
@@ -125,6 +133,9 @@ public class TreePopulator extends BlockPopulator {
                 templateCounts,
                 logger
         );
+        this.templateMinY = this.trees.values().stream().flatMap(List::stream).mapToInt(TreeTemplate::minY).min().orElse(0);
+        this.templateMaxY = this.trees.values().stream().flatMap(List::stream).mapToInt(TreeTemplate::maxY).max().orElse(0);
+        this.cutAtLimits = Terraplusminus.config.getBoolean(Properties.LINKED_WORLDS_ENABLED);
     }
 
     /**
@@ -223,7 +234,7 @@ public class TreePopulator extends BlockPopulator {
         return treeBlocks;
     }
 
-    public void populate(@NonNull WorldInfo worldInfo, @NonNull Random random, int x, int z, @NonNull LimitedRegion limitedRegion) {
+    public void populate(@NonNull WorldInfo worldInfo, @NonNull Random worldRandom, int x, int z, @NonNull LimitedRegion limitedRegion) {
         if (generateTrees) {
             try {
                 CachedChunkData data = this.chunkData.apply(new ChunkPos(x, z)).get();
@@ -240,9 +251,15 @@ public class TreePopulator extends BlockPopulator {
                 // Rule for the biome at the chunk center
                 TreeRules.TreeRule rule = null;
 
+                int minY = worldInfo.getMinHeight();
+                int maxY = worldInfo.getMaxHeight();
+
+                Random random = new Random();
                 for (int attempt = 0; attempt < TREE_ATTEMPTS_PER_CHUNK; attempt++) {
-                    int valueX = random.nextInt(15) + 1; // Depending on the size of the tree, this should be changed
-                    int valueZ = random.nextInt(15) + 1;
+                    // Seeded by position only, so linked worlds get the same trees
+                    random.setSeed(SpeckleHash.hash(0L, x, attempt, z));
+                    int valueX = random.nextInt(16);
+                    int valueZ = random.nextInt(16);
 
                     // Use the tree chance of the block the tree would be placed on
                     if (random.nextInt(256) >= (treeCover[valueX * 16 + valueZ] & 0xFF)) {
@@ -264,13 +281,18 @@ public class TreePopulator extends BlockPopulator {
                         );
                     }
 
-                    if (groundY < waterY || groundY + yOffset <= worldInfo.getMinHeight() || state != null
+                    if (groundY < waterY || state != null
                             || this.tooSteep(data, valueX, valueZ)
                             || this.isLandCoverBlacklisted(landCover, valueX, valueZ)) {
                         continue;
                     }
 
                     int treeY = groundY + 1 + yOffset;
+                    // No block of any template would be inside the world, or (without a linked world below) the ground isn't
+                    if (treeY + this.templateMinY >= maxY || treeY + this.templateMaxY < minY
+                            || (!this.cutAtLimits && groundY + yOffset <= minY)) {
+                        continue;
+                    }
                     if (rule == null) {
                         rule = this.rules.match(customBiomeProvider.getBiome(worldInfo, x * 16 + 8, treeY, z * 16 + 8));
                     }
@@ -329,9 +351,9 @@ public class TreePopulator extends BlockPopulator {
 
     /**
      * Places a random template of a tree type, randomly rotated.
-     * Uses the chunk's {@link Random} so the same location always gets the same tree.
-     * A tree that doesn't fit between the world's min and max height is left out,
-     * blocks outside the region that may be changed are skipped.
+     * Uses the attempt's {@link Random} so the same location always gets the same tree, in every linked world.
+     * A tree crossing a height limit of the world is cut there with linked worlds, which continue it, else left out.
+     * Blocks outside the region that may be changed are skipped.
      *
      * @param targetHeight tree height at the location in blocks, NaN or not positive = no height data
      */
@@ -345,10 +367,12 @@ public class TreePopulator extends BlockPopulator {
 
         TreeTemplate tree = this.pickTemplate(trees, targetHeight, random);
 
-        // Rotate Tree Randomly (drawn before the height check, so the random sequence doesn't depend on it)
+        // Rotate Tree Randomly
         int angle = random.nextInt(4) * 90;
 
-        if (originY + tree.minY() < worldInfo.getMinHeight() || originY + tree.maxY() >= worldInfo.getMaxHeight()) return;
+        int minY = worldInfo.getMinHeight();
+        int maxY = worldInfo.getMaxHeight();
+        if (!this.cutAtLimits && (originY + tree.minY() < minY || originY + tree.maxY() >= maxY)) return;
 
         // Place Tree
         for (TreeBlock block : tree.blocks()) {
@@ -369,7 +393,7 @@ public class TreePopulator extends BlockPopulator {
             int blockX = originX + x;
             int blockY = originY + block.getY();
             int blockZ = originZ + z;
-            if (limitedRegion.isInRegion(blockX, blockY, blockZ)) {
+            if (blockY >= minY && blockY < maxY && limitedRegion.isInRegion(blockX, blockY, blockZ)) {
                 limitedRegion.setType(blockX, blockY, blockZ, block.getMaterial());
             }
         }
