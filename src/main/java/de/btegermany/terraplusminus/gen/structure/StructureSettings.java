@@ -12,8 +12,8 @@ public record StructureSettings(@NonNull Bridge bridge, @NonNull Covered tunnel,
     /**
      * @param deckThickness blocks of deck, the surface block included
      * @param deckBlock     the block below the surface block
-     * @param minAirGap     a deck needs at least this many blocks between it and the terrain, otherwise the surface
-     *                      is painted on the terrain instead (bridge ends, where the deck meets the ground)
+     * @param minAirGap     a deck needs at least this many blocks between it and the terrain to float, otherwise it
+     *                      rests on the terrain, filled down to it (bridge ends)
      */
     public record Bridge(boolean enabled, int deckThickness, @NonNull BlockState deckBlock, int minAirGap) {
     }

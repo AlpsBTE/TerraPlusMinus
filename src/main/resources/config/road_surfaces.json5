@@ -62,7 +62,8 @@
  *  surface keeps its material from the rules above; this section sets how the structure is built.
  *    - Bridges: a floating deck at the axis height, no pillars or railings; the terrain below stays as it
  *      is. Where the deck is closer to dry terrain than "min_air_gap" blocks (where it meets the ground),
- *      the surface is painted on the terrain instead.
+ *      it rests on the terrain, filled down to it with "deck_block"; where it is not above the terrain,
+ *      the surface is painted on the terrain.
  *    - Tunnels and galleries: the surface at the axis height with "clearance" blocks of free space above
  *      it (carved out of the terrain), and a roof wherever the terrain does not close that space. A surface
  *      that lies above the terrain is filled down to it with "fill_block". Below water nothing is opened.

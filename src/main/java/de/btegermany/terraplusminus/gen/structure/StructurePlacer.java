@@ -22,7 +22,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * <ul>
  *     <li><b>Bridges</b> get a deck at their height; the terrain below is left untouched. Over water the deck stays
  *     above the water surface. Where the deck would lie closer to dry terrain than its minimum air gap (where a
- *     bridge meets the ground), the surface is painted on the terrain instead.</li>
+ *     bridge meets the ground), it rests on the terrain and is filled down to it; where it is not above the
+ *     terrain, the surface is painted on the terrain.</li>
  *     <li><b>Tunnels and galleries</b> get their surface block, free space above it (carved out of the terrain where
  *     needed) and a roof wherever the terrain does not close that space. A surface above the terrain is filled
  *     down to it. Below water, the space is kept below the bed, so it never opens into a river or lake.</li>
@@ -95,6 +96,11 @@ public final class StructurePlacer {
             return;
         }
         column.set(deck, top);
+        // a deck closer to the terrain than its air gap rests on it: the space between is filled
+        if (deck - ground < element.minAirGap()) {
+            BlockData fill = this.block(element.fill());
+            for (int y = ground + 1; y < deck; y++) column.set(y, fill);
+        }
         BlockData body = this.block(element.body());
         // a surface block that falls under gravity needs a deck block below it
         int thickness = top.getMaterial().hasGravity() ? Math.max(2, element.thickness()) : element.thickness();
@@ -163,11 +169,12 @@ public final class StructurePlacer {
     }
 
     /**
-     * The real-world height of a bridge's surface block, or {@link #ON_TERRAIN} if it is painted on the terrain.
+     * The real-world height of a bridge's surface block, or {@link #ON_TERRAIN} if it is not above the terrain
+     * (the surface is then painted on the terrain).
      */
     static int deckHeight(@NonNull StructureElement bridge, int ground, int waterSurface) {
         if (waterSurface > ground) return Math.max(bridge.floorY(), waterSurface + 1);
-        if (bridge.floorY() - ground < bridge.minAirGap()) return ON_TERRAIN;
+        if (bridge.floorY() <= ground) return ON_TERRAIN;
         return bridge.floorY();
     }
 

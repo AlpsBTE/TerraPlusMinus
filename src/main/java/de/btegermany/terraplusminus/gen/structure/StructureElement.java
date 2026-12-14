@@ -10,10 +10,10 @@ import org.jspecify.annotations.NonNull;
  * @param floorY        real-world height (metres, generator datum) of the surface block
  * @param clearance     blocks of free space above the surface block (covered types)
  * @param thickness     deck thickness (bridges) or roof thickness (covered types), in blocks
- * @param minAirGap     bridges: blocks needed between deck and terrain for a deck instead of a painted surface
+ * @param minAirGap     bridges: blocks needed between deck and terrain to float, closer decks rest on the terrain
  * @param top           the surface block
  * @param body          the block below the surface block (bridges) or of the roof (covered types)
- * @param fill          covered types: the block between the terrain and a surface lying above it
+ * @param fill          the block between the terrain and a surface lying above it (covered types and resting bridges)
  * @param priority      the priority of the dataset the element comes from (resolves overlapping datasets)
  */
 public record StructureElement(
