@@ -49,8 +49,9 @@
  *    patterns on the blocks they occupy; cliff faces below those blocks are still
  *    painted. LoD building shells are placed independently and are never touched.
  *
- *  - Blocks under water are handled globally and cannot be configured per pattern:
- *    grass-like surface blocks are always replaced with dirt, as without patterns.
+ *  - Patterns apply under water too unless filtered ("water", "water_kind", "min_water_depth",
+ *    "max_water_depth"). Grass-like blocks placed under water still become dirt, except in
+ *    patterns made for underwater beds ("water": true, a "water_kind" or "min_water_depth" >= 1).
  *
  *  - Blocks are written as "namespace:block_id", optionally with properties,
  *    e.g. "minecraft:oak_leaves[persistent=true]".
@@ -86,6 +87,11 @@
     //                                 edge the pattern is applied with linearly decreasing
     //                                 probability, so it gradually gives way to the next matching
     //                                 pattern. 0 disables the fade (default).
+    //   "water"       optional, true: only under water, false: only on dry ground; omitted: both
+    //   "water_kind"  optional, list of water kinds; implies "water": true. "lake"/"river" come from
+    //                   water_bodies.json5, "osm" is water generated from OSM (including the sea)
+    //   "min_water_depth" optional, minimum water blocks above the column's ground
+    //   "max_water_depth" optional, maximum water blocks above the column's ground
     //   "strata"      required, the block layers beneath the surface:
     //                   "blocks"     required, the weighted block mix of the layer
     //                   "depth"      optional, the layer's thickness in blocks; omit it on
@@ -168,6 +174,18 @@
             "strata": [
                 { "blocks": [ { "block": "minecraft:snow_block" } ], "depth": 2 },
                 { "blocks": [ { "block": "minecraft:ice" }] }
+            ]
+        },
+        {
+            // Everything under water (lakes, rivers, OSM water, sea); unbounded, so steep underwater
+            // slopes are covered too.
+            "name": "underwater",
+            "priority": 35.0,
+            "water": true,
+            "strata": [
+                { "blocks": [ { "block": "minecraft:tuff" },
+                              { "block": "minecraft:mossy_cobblestone" },
+                              { "block": "minecraft:dead_tube_coral_block" } ] }
             ]
         }
     ]

@@ -59,6 +59,9 @@ land_cover_enabled: true
 tree_land_cover_blacklist:
   - GLACIER
 
+# If enabled, lakes and rivers are generated from the datasets in water_bodies.json5 (outlines, water levels and beds).
+water_bodies_enabled: true
+
 biomes:
   # If 'use_dataset' is enabled, biomes will be generated based on: https://en.wikipedia.org/wiki/K%C3%B6ppen_climate_classification.
   use_dataset: true
@@ -84,4 +87,4 @@ snow_generation:
   slope_steepness: 0.0035 # Steepness of the sigmoid transition
 
 # NOTE: Do not change
-config_version: 1.7
+config_version: 1.8

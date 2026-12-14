@@ -1,0 +1,62 @@
+/*
+ * TERRA+- WATER BODIES
+ *
+ * Generates lakes and rivers from preprocessed outline datasets instead of Terra--'s OSM water.
+ *  - Lakes get an accurate outline and a flat water surface. The bed comes from the elevation
+ *    datasets in the "water_bed" folder where available; elsewhere it is carved like Terra-- does,
+ *    one block deeper per block away from the shore, down to "fallback_max_depth".
+ *  - Rivers get an accurate outline and are otherwise generated like Terra--'s OSM water: the
+ *    water follows the terrain one block below it, one block deeper per block from the shore,
+ *    down to "fallback_max_depth".
+ *
+ * Read once when the world generator is created, so changes require a server restart. Without any
+ * dataset, or with "water_bodies_enabled": false in config.yml, water is generated as before.
+ *
+ * DATASETS
+ *
+ *  Produced offline by the scripts in the plugin repository's "tools/water" folder (see
+ *  tools/water/FORMAT.md). Each dataset is a directory below the plugin folder:
+ *
+ *      <path>/tile/<x>/<z>.json GeoJSONSeq tiles, one polygon feature per line
+ *      <path>/coverage.geojson optional: the area in which the dataset is authoritative
+ *
+ *  Features carry a "kind" ("lake" or "river"), lakes a "surface_elevation" (meters, same datum as
+ *  the elevation data), and optionally an "id" and a "fallback_max_depth" override.
+ *
+ *  Dataset fields:
+ *    "id"                 required, unique name
+ *    "enabled"            optional, defaults to true
+ *    "priority"           optional, defaults to 0; higher priority wins where datasets overlap
+ *    "path"               required, dataset directory relative to the plugin folder
+ *    "bounds"             required, extent in degrees (minX/maxX = longitude, minZ/maxZ = latitude)
+ *    "tile_size_degrees"  optional, defaults to 0.03125; must match the preprocessing
+ *    "fallback_max_depth" optional, defaults to 6; maximum river depth, and lake depth where no
+ *                         measured bed exists
+ *    "replace_osm_water"  optional, defaults to true: within the coverage, OSM water within
+ *                         "osm_rim_radius" blocks of a dataset water body is removed, so the outline
+ *                         is the dataset's; other OSM water (streams, ponds) is still generated.
+ *                         Coverage comes from coverage.geojson, or "bounds" if that file is absent.
+ *
+ * MEASURED BEDS
+ *
+ *  Elevation dataset configurations (same format as in the "heights" folder) go into the
+ *  "water_bed" folder. Their values are bed elevations in meters, in the same datum as the water
+ *  levels; no-data values keep the fallback carving. Beds are only used inside lake polygons.
+ */
+{
+    // Master switch for water bodies
+    "enabled": true,
+
+    // Blocks around dataset water bodies in which OSM water is removed
+    "osm_rim_radius": 12,
+
+    "datasets": [
+        // {
+        //     "id": "swiss_tlm3d",
+        //     "priority": 100,
+        //     "path": "water_bodies/swiss_tlm3d",
+        //     "bounds": { "minX": 5.9, "maxX": 10.6, "minZ": 45.8, "maxZ": 47.9 },
+        //     "fallback_max_depth": 6
+        // }
+    ]
+}
